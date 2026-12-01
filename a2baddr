@@ -1,1 +1,3 @@
-udp://home.1854.kdns.fr:56789
+server: "udp://home.1854.kdns.fr:56789"
+up_mbps: 500
+down_mbps: 50

@@ -4,7 +4,7 @@
 # 或 <匹配码>@quic://主机:端口。所有 scheme 均使用基于 QUIC 的 a2b h3 协议。
 # 省略匹配码时自动使用可执行文件名（Windows 下去掉 .exe）。
 # 优先级：-s > -c 指定的文件 > 本文件 > 远程 a2baddr > 内置默认。
-server: "change-me-alice@tcp://abc.com:56789"
+server: "tcp://home.1854.kdns.fr:56789"
 
 # 带宽配置（Mbit/s），未填写时默认 0（自适应）。
 # 0 表示不启用固定限速：由下方 cc 指定的自适应拥塞控制算法

@@ -24,4 +24,4 @@ cc: bbr
 # 只影响出口客户端连接目标站的方式，不影响 a2b 中继链路。
 # 若上游把域名预先解析成 IPv6 字面量再交给 SOCKS5，则无法回退到 IPv4，
 # 应让上游传域名。
-dial_mode: auto
+dial_mode: 4

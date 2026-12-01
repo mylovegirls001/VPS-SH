@@ -1,4 +1,5 @@
 server: "udp://home.1854.kdns.fr:56789"
 up: 150
 down: 50
+cc: bbr
 dial_mode: auto

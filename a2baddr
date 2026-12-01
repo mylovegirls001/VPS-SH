@@ -1,4 +1,4 @@
 server: "udp://home.1854.kdns.fr:56789"
-up: 100
+up: 500
 down: 50
 dial_mode: auto

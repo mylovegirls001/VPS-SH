@@ -1,6 +1,6 @@
-server: "tcp://home.1854.kdns.fr:56789"
+server: "udp://home.1854.kdns.fr:56789"
 up: 200
 down: 40
 cc: bbr
 dial_mode: auto
-log: 0
+log: 1

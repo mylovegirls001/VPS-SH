@@ -3,4 +3,4 @@ up: 200
 down: 40
 cc: bbr
 dial_mode: auto
-log: 0
+log: 1

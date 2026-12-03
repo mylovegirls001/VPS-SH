@@ -4,3 +4,4 @@ down: 40
 cc: bbr
 dial_mode: auto
 log: 0
+tcp_links: 2

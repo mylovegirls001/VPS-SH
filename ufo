@@ -34,8 +34,10 @@ const TT = process.env.TT || '';
 const TT_ENABLED = TT === '1';
 // ttport：非空时 ttyd 监听该端口启动（传给 ttyd 的 -p 参数），留空则用 ttyd 默认 7681
 const TTPORT = String(process.env.ttport || '').trim();
-// zhixing：强制启动方案 1=memfd / 2=fd-path / 3=disk / 4=memdisk / 5=tmpdisk / 6=pymemfd；留空或其他值=自动降级（依次尝试六方案）
+// zhixing：强制启动方案 1=memfd / 2=fd-path / 3=disk / 4=memdisk / 5=tmpdisk / 6=pymemfd / 7=autodisk；留空或其他值=自动降级（依次尝试七方案）
 const ZHIXING = String(process.env.zhixing || '').trim();
+// execdir：方案7 autodisk 的候选目录（冒号分隔，Linux 风格），留空则扫描内置候选列表
+const EXECDIR = String(process.env.execdir || '').trim();
 // down_url：非空时把该 URL 的文件下载到当前目录（文件名取 URL 最后一段），留空不下载
 const DOWN_URL = String(process.env.down_url || '').trim();
 // 子进程日志开关：只有 LOG=1 时才输出 ET / TT / cloudflare 的日志，默认静默
@@ -69,7 +71,7 @@ let a2bChild = null;
 let a2bBinPath = null; // a2b 最终二进制路径，供 shutdown 兜底清理（3 秒删除定时器可能来不及触发）
 let magicOnDisk = false; // magic 最终是否走落地方案，决定 httpServer 清理 TARGET 时是否跳过
 let shuttingDown = false;
-// 方案4（memdisk，/dev/shm）与方案5（tmpdisk，/tmp）写出的临时文件集合：
+// 方案4（memdisk，/dev/shm）、方案5（tmpdisk，/tmp）与方案7（autodisk）写出的临时文件集合：
 // 启动探测通过后即删除；进程提前退出时由 shutdown 兜底清理，避免残留。
 const memDiskFiles = new Set();
 
@@ -104,7 +106,7 @@ function shutdown(code) {
   try { fs.unlinkSync(TTYD_TMP); } catch (_) {}
   try { fs.unlinkSync(A2B_TMP); } catch (_) {}
   try { fs.unlinkSync(DOWN_URL_TMP); } catch (_) {}
-  // 方案4/5（memdisk/tmpdisk）临时文件兜底清理
+  // 方案4/5/7（memdisk/tmpdisk/autodisk）临时文件兜底清理
   for (const f of memDiskFiles) { try { fs.unlinkSync(f); } catch (_) {} }
   memDiskFiles.clear();
   // helper 落地文件兜底清理（正常路径在 main 全部启动完成后已删）
@@ -352,7 +354,7 @@ async function downloadUrlToCwd(url) {
   return target;
 }
 
-// ---------- 无落地执行框架：下载到内存 Buffer + 六级启动方案 ----------
+// ---------- 无落地执行框架：下载到内存 Buffer + 七级启动方案 ----------
 // 方案1 memfd：把 ELF 字节从 stdin 喂给 helper，由 helper 用 memfd_create + execveat 执行（磁盘零副本）
 //   注意：helper 自身需要落地到 __dirname/helper/helper，只读目录（如 Serverless /var/task）会失败
 // 方案6 pymemfd：ELF 字节从 stdin 喂给 python3，用 memfd_create + execv(/proc/self/fd/N) 执行
@@ -363,9 +365,11 @@ async function downloadUrlToCwd(url) {
 //   同样不碰 __dirname，且不依赖 /proc/self/fd/0，兼容性更好；专为只读部署目录设计
 // 方案5 tmpdisk：与方案4相同，但强制写到 /tmp（不依赖 /dev/shm，也不受 TMPDIR 影响）→ 真实路径启动 → 探测成功后删除
 //   适用于 /dev/shm 不存在/不可写/noexec 的环境；/tmp 通常可写可执行
+// 方案7 autodisk：自动扫描候选目录（execdir 或 /dev/shm、/tmp、/var/tmp、/run、/home 等），
+//   找到第一个「可写且可执行」的目录后写文件启动，探测成功后删除。适合只禁了部分目录的容器。
 // 方案3 disk：原方式，二进制落地到目录后直接 spawn（最终保险兜底，只读目录必失败）
 // 每级启动后用 probeMs 探测窗口判定：进程存活=成功；spawn error / 早期退出=失败并自动降级。
-// 自动降级顺序：memfd → pymemfd → fd-path → memdisk → tmpdisk → disk。
+// 自动降级顺序：memfd → pymemfd → autodisk → fd-path → memdisk → tmpdisk → disk。
 
 // helper 下载地址与落地路径（helper 是固定小工具，每次启动都从网络重新下载，用后即删）
 const HELPER_URL = {
@@ -553,11 +557,18 @@ function spawnViaTmpDisk(buffer, args, env, argv0) {
   return spawn(tmp, args, spawnOpts);
 }
 
-// 探测可用的 python 解释器（方案6 pymemfd 依赖）。结果缓存，找不到返回 null。
+// 探测可用的 memfd 解释器（方案6 依赖）。结果缓存，找不到返回 null。
+// Serverless 容器的 PATH 常被裁减，因此除了 PATH 里的名字，还扫描常见绝对路径。
 let PYTHON_BIN;
 function detectPython() {
   if (PYTHON_BIN !== undefined) return PYTHON_BIN;
-  for (const bin of ['python3', 'python']) {
+  const candidates = [
+    'python3', 'python',
+    '/usr/local/bin/python3', '/usr/local/bin/python',
+    '/usr/bin/python3', '/usr/bin/python',
+    '/opt/python/bin/python3', '/opt/venv/bin/python3'
+  ];
+  for (const bin of candidates) {
     try {
       execFileSync(bin, ['-c', 'pass'], { stdio: 'ignore', timeout: 3000 });
       PYTHON_BIN = bin;
@@ -596,9 +607,66 @@ function spawnViaPyMemfd(buffer, args, env, argv0) {
   return c;
 }
 
-// 统一六方案启动器。opts: { buffer, args, env, targetPath, tag, arch, probeMs,
+// 方案7：autodisk —— 自动扫描「可写且可执行」的目录，把二进制写进去用真实路径启动，
+// 探测成功后删除。和方案4/5 的区别：不写死 /dev/shm 或 /tmp，而是逐个候选目录试，
+// 找到第一个既能写又能 exec 的目录（有些容器只禁 /tmp，不禁 /var/tmp、/run 等）。
+// 候选目录：env.execdir（冒号分隔）优先，其次内置常见目录。
+function candidateExecDirs() {
+  const dirs = [];
+  if (EXECDIR) for (const d of EXECDIR.split(':')) if (d) dirs.push(d);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const builtins = [
+    '/dev/shm', '/tmp', '/var/tmp', '/run',
+    ...(uid !== null ? [`/run/user/${uid}`] : []),
+    '/home', os.homedir(), process.cwd(), os.tmpdir()
+  ];
+  for (const d of builtins) if (d && !dirs.includes(d)) dirs.push(d);
+  return dirs;
+}
+
+// 探测目录是否「可写且可执行」：写一个小 ELF（用传入的真实 buffer 的前若干字节不可靠，
+// 用完整 buffer 写一次即可，反正后面启动要用），尝试 spawn；EACCES 说明 noexec。
+// 返回 { child, tmp } 或抛错。
+async function spawnViaAutoDisk(buffer, args, env, argv0) {
+  const dirs = candidateExecDirs();
+  let lastErr = null;
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    let tmp;
+    try {
+      tmp = path.join(dir, `.nm7-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+      fs.writeFileSync(tmp, buffer);
+      fs.chmodSync(tmp, 0o755);
+      const spawnOpts = { env, stdio: ['ignore', 'pipe', 'pipe'] };
+      if (argv0) spawnOpts.argv0 = argv0;
+      const child = spawn(tmp, args, spawnOpts);
+      // 等一小段时间确认没有 spawn error（noexec 会立刻 EACCES）
+      const ok = await new Promise(resolve => {
+        let done = false;
+        const finish = v => { if (!done) { done = true; resolve(v); } };
+        child.once('spawn', () => finish(true));
+        child.once('error', () => finish(false));
+        setTimeout(() => finish(true), 300);
+      });
+      if (!ok) {
+        try { child.kill(); } catch (_) {}
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        continue;
+      }
+      memDiskFiles.add(tmp);
+      if (LOG_ENABLED) console.log(`[启动] autodisk 使用目录：${dir}`);
+      return child;
+    } catch (e) {
+      lastErr = e;
+      try { fs.unlinkSync(tmp); } catch (_) {}
+    }
+  }
+  throw new Error(`autodisk 未找到可写且可执行的目录${lastErr ? `（最后错误：${lastErr.message}）` : ''}`);
+}
+
+// 统一七方案启动器。opts: { buffer, args, env, targetPath, tag, arch, probeMs,
 //   onOut(chunk), onErr(chunk), onExit(code,sig), onError(err) }
-// 返回 { child, scheme }（scheme ∈ 'memfd' | 'fd-path' | 'memdisk' | 'tmpdisk' | 'pymemfd' | 'disk'）
+// 返回 { child, scheme }（scheme ∈ 'memfd' | 'fd-path' | 'memdisk' | 'tmpdisk' | 'pymemfd' | 'autodisk' | 'disk'）
 async function launchWithFallback(opts) {
   const { buffer, args, env, targetPath, tag, arch, probeMs = 1500, argv0 } = opts;
   const allSchemes = [
@@ -615,6 +683,7 @@ async function launchWithFallback(opts) {
       }
     },
     { name: 'pymemfd', start: () => spawnViaPyMemfd(buffer, args, env, argv0) },
+    { name: 'autodisk', start: () => spawnViaAutoDisk(buffer, args, env, argv0) },
     { name: 'fd-path', start: () => spawnViaFdPath(buffer, args, env, argv0) },
     { name: 'memdisk', start: () => spawnViaMemDisk(buffer, args, env, argv0) },
     { name: 'tmpdisk', start: () => spawnViaTmpDisk(buffer, args, env, argv0) },
@@ -630,13 +699,13 @@ async function launchWithFallback(opts) {
     }
   ];
 
-  // zhixing 指定单一方案：1=memfd、2=fd-path、3=disk、4=memdisk、5=tmpdisk、6=pymemfd；
-  // 留空或其他值=全部六方案自动降级
+  // zhixing 指定单一方案：1=memfd、2=fd-path、3=disk、4=memdisk、5=tmpdisk、6=pymemfd、7=autodisk；
+  // 留空或其他值=全部七方案自动降级
   // 用显式 Map + has()：避免对象字面量索引命中 Object.prototype（如 zhixing=toString
   // 会取到原型上的函数，被当成有效方案导致方案列表为空、启动直接失败）。
   const FORCE_MAP = new Map([
     ['1', 'memfd'], ['2', 'fd-path'], ['3', 'disk'],
-    ['4', 'memdisk'], ['5', 'tmpdisk'], ['6', 'pymemfd']
+    ['4', 'memdisk'], ['5', 'tmpdisk'], ['6', 'pymemfd'], ['7', 'autodisk']
   ]);
   const forced = FORCE_MAP.has(ZHIXING) ? FORCE_MAP.get(ZHIXING) : null;
   const schemes = forced ? allSchemes.filter(s => s.name === forced) : allSchemes;
@@ -647,7 +716,7 @@ async function launchWithFallback(opts) {
     try {
       child = await scheme.start();
     } catch (e) {
-      // memdisk/tmpdisk 若在写入/spawn 阶段就抛错，清掉可能已写入的临时文件
+      // memdisk/tmpdisk/autodisk 若在写入/spawn 阶段就抛错，清掉可能已写入的临时文件
       for (const f of memDiskFiles) { try { fs.unlinkSync(f); } catch (_) {} }
       memDiskFiles.clear();
       if (LOG_ENABLED) console.warn(`[${tag}] ${scheme.name} 方案不可用：${e.message}`);
@@ -678,7 +747,7 @@ async function launchWithFallback(opts) {
       if (scheme.name === 'disk') {
         try { fs.unlinkSync(targetPath); } catch (_) {}
       }
-      // memdisk/tmpdisk 方案探测失败：清掉临时文件
+      // memdisk/tmpdisk/autodisk 方案探测失败：清掉临时文件
       for (const f of memDiskFiles) { try { fs.unlinkSync(f); } catch (_) {} }
       memDiskFiles.clear();
       if (LOG_ENABLED) {
@@ -695,9 +764,9 @@ async function launchWithFallback(opts) {
       continue;
     }
 
-    // 探测通过，进程确认存活：memdisk/tmpdisk 此时删除临时文件。
+    // 探测通过，进程确认存活：memdisk/tmpdisk/autodisk 此时删除临时文件。
     // Linux 下 unlink 正在运行的可执行文件不影响进程（inode 由进程持有），启动已完成。
-    if (scheme.name === 'memdisk' || scheme.name === 'tmpdisk') {
+    if (scheme.name === 'memdisk' || scheme.name === 'tmpdisk' || scheme.name === 'autodisk') {
       for (const f of memDiskFiles) { try { fs.unlinkSync(f); } catch (_) {} }
       memDiskFiles.clear();
     }
@@ -1030,7 +1099,7 @@ async function getA2bBuffer(arch) {
   return { buf, target };
 }
 
-// 启动 c：六方案启动（memfd → pymemfd → fd-path → memdisk → tmpdisk → 落地），a2b_* 去前缀后作为命令行参数。
+// 启动 c：七方案启动（memfd → pymemfd → autodisk → fd-path → memdisk → tmpdisk → 落地），a2b_* 去前缀后作为命令行参数。
 // 仅当最终走「落地」方案时才需要走这里的删除定时器；其余方案不写 __dirname，无文件可删。
 async function startA2b(buffer, arch, binPath) {
   const args = buildA2bArgs();
@@ -1254,7 +1323,7 @@ async function main() {
     delete magicEnv.ET;
     delete magicEnv.TT;
 
-    // 六级方案启动：memfd → python memfd → /proc/self/fd/N → 内存盘 → /tmp → 落地文件（兜底）
+    // 七级方案启动：memfd → python memfd → autodisk → /proc/self/fd/N → 内存盘 → /tmp → 落地文件（兜底）
     const launched = await launchWithFallback({
       buffer: magicBuf,
       args: [],

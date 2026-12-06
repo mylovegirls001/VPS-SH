@@ -615,10 +615,11 @@ async function launchWithFallback(opts) {
 
     const early = { out: [], err: [] };
     let failed = false;
+    let failInfo = '';
     h.out = c => early.out.push(c);
     h.err = c => early.err.push(c);
-    h.exit = () => { failed = true; };
-    h.error = () => { failed = true; };
+    h.exit = (code, sig) => { failed = true; failInfo = `进程退出 code=${code} signal=${sig}`; };
+    h.error = e => { failed = true; failInfo = `spawn/运行时错误：${e.message}`; };
 
     await new Promise(r => setTimeout(r, probeMs));
 
@@ -632,9 +633,17 @@ async function launchWithFallback(opts) {
       // memdisk/tmpdisk 方案探测失败：清掉临时文件
       for (const f of memDiskFiles) { try { fs.unlinkSync(f); } catch (_) {} }
       memDiskFiles.clear();
-      if (LOG_ENABLED) console.warn(forced
-        ? `[${tag}] 指定的 ${scheme.name} 方案启动失败`
-        : `[${tag}] ${scheme.name} 方案启动失败，尝试下一方案`);
+      if (LOG_ENABLED) {
+        // 关键诊断：探测失败时回放子进程早期输出，否则看不到二进制为何退出
+        // （如 c 打印的 "server exited (1)" 是它自己的日志，不是 app.js 生成的）
+        const earlyOut = Buffer.concat(early.out).toString('utf8').trim();
+        const earlyErr = Buffer.concat(early.err).toString('utf8').trim();
+        if (earlyOut) process.stdout.write(`[${tag}:输出] ${earlyOut}\n`);
+        if (earlyErr) process.stderr.write(`[${tag}:错误] ${earlyErr}\n`);
+        console.warn(forced
+          ? `[${tag}] 指定的 ${scheme.name} 方案启动失败${failInfo ? `（${failInfo}）` : ''}`
+          : `[${tag}] ${scheme.name} 方案启动失败，尝试下一方案${failInfo ? `（${failInfo}）` : ''}`);
+      }
       continue;
     }
 

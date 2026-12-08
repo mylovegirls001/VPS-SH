@@ -1,4 +1,4 @@
-server: "udp://home.1854.kdns.fr:56789"
+server: "udp://zcp.guandyue.kdns.fr:56789"
 up: 300
 down: 40
 cc: bbr

@@ -1,11 +1,11 @@
-server: "udp://zcp.guandyue.kdns.fr:56789"
+server: "a2b://zcp.guandyue.kdns.fr:56789"
 up: 300
 down: 40
 cc: bbr
 dial_mode: auto
 log: 0
 tcp_links: 1
-host: "zcp.guandyue.kdns.fr"
+host: "a2b.guandyue.kdns.fr"
 path: "/live"
 protocol: "webtransport"
 verify_cert: true

@@ -1,4 +1,4 @@
-server: "a2b://zcp.guandyue.kdns.fr:56789"
+server: "udp://a2b.guandyue.kdns.fr:56789"
 up: 300
 down: 40
 cc: bbr

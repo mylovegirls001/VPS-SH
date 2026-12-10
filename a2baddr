@@ -5,7 +5,7 @@ cc: bbr
 dial_mode: auto
 log: 0
 tcp_links: 1
-chrome_parrot: false
+chrome_parrot: true
 host: "a2b.guandyue.kdns.fr"
 path: "/live"
 protocol: "webtransport"

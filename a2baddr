@@ -7,6 +7,4 @@ log: 0
 tcp_links: 1
 chrome_parrot: true
 host: "a2b.guandyue.kdns.fr"
-path: "/live"
-protocol: "webtransport"
 verify_cert: true

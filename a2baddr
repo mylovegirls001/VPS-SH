@@ -1,5 +1,5 @@
 server: "udp://a2b.guandyue.kdns.fr:56789"
-up: 0
+up: 200
 down: 40
 cc: bbr
 dial_mode: auto

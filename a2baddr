@@ -2,10 +2,10 @@ server: "udp://a2b.guandyue.kdns.fr:56789"
 up: 200
 down: 40
 cc: bbr
-brutal_fixed: true
+brutal_fixed: false
 dial_mode: auto
 log: 0
 tcp_links: 1
-chrome_parrot: false
+chrome_parrot: true
 host: "a2b.guandyue.kdns.fr"
 verify_cert: true

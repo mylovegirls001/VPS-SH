@@ -3,7 +3,7 @@ up: 300
 down: 40
 cc: bbr
 brutal_fixed: true
-dial_mode: auto
+dial_mode: 4
 log: 0
 tcp_links: 1
 chrome_parrot: true

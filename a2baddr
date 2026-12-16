@@ -6,6 +6,7 @@ brutal_fixed: true
 dial_mode: auto
 log: 0
 tcp_links: 1
+tunnels: 2
 chrome_parrot: true
 host: "a2b.guandyue.kdns.fr"
 verify_cert: true

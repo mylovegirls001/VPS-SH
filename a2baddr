@@ -1,5 +1,5 @@
 server: "udp://a2b.guandyue.kdns.fr:56789"
-up: 450
+up: 480
 down: 40
 cc: bbr
 brutal_fixed: true
